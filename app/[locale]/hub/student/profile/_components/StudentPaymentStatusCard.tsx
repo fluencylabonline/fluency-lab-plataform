@@ -294,7 +294,9 @@ export function StudentPaymentStatusCard({
 
       <div className="flex-1 p-5 flex flex-col justify-center">
         <div className="w-full">
+          {/* Todas pagas: o serviço devolve a última parcela (paga) — nada a cobrar. */}
           {subscription.currentInstallment &&
+          subscription.currentInstallment.status !== "paid" &&
           ((daysUntilDue !== null && daysUntilDue <= 7) ||
             isOverdue ||
             (currentStatus === "pending" &&

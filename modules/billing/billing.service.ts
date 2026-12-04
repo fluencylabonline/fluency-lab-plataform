@@ -680,6 +680,9 @@ export const billingService = {
     const notify = options.notify ?? true;
     const installment = await this.getInstallmentById(installmentId);
     if (!installment) return;
+    // Parcela paga não ganha cobrança nova: regenerar grava status "pending"
+    // e o aluno volta a ser cobrado (e bloqueado) por algo que já pagou.
+    if (installment.status === "paid") return;
 
     const sub = await billingRepository.findSubscriptionById(installment.subscriptionId);
     if (!sub || sub.status !== "active" || !sub.plan) return;
@@ -2411,7 +2414,8 @@ export const billingService = {
     const amountChanged = data.amount !== undefined && data.amount !== previous.amount;
     const hasBilling = !!(previous.abacatePayBillingId || previous.stripePaymentIntentId);
 
-    if (amountChanged && hasBilling) {
+    // Parcela paga não é re-faturada: só registra o valor novo, sem voltar a pendente.
+    if (amountChanged && hasBilling && previous.status !== "paid") {
       const sub = await billingRepository.findSubscriptionById(previous.subscriptionId);
       const isUsd = sub?.plan?.currency === "USD";
 
