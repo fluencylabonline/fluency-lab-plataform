@@ -181,6 +181,24 @@ describe("Billing Gateway Dispatcher (Stripe Checkout vs AbacatePay)", () => {
     });
   });
 
+  it("NÃO gera cobrança nova (nem volta a pendente) para parcela já paga, mesmo com force", async () => {
+    vi.spyOn(billingService, "getInstallmentById").mockResolvedValue({
+      id: INSTALLMENT_ID,
+      subscriptionId: SUB_ID,
+      amount: 16500,
+      orderIndex: 6,
+      status: "paid",
+      abacatePayBillingId: "ch_old",
+      dueDate: new Date(),
+    } as unknown as Awaited<ReturnType<typeof billingService.getInstallmentById>>);
+
+    await billingService.generateInvoiceForInstallment(INSTALLMENT_ID, true);
+
+    expect(createPixCharge).not.toHaveBeenCalled();
+    expect(createStripeCheckoutSession).not.toHaveBeenCalled();
+    expect(billingRepository.updateInstallment).not.toHaveBeenCalled();
+  });
+
   describe("Amount Update and Dynamic Expiration", () => {
     it("SHOULD expire Stripe session and regenerate invoice when amount changes for USD plans", async () => {
       const installmentMock = {
