@@ -124,5 +124,29 @@ export function renewalDueDates(params: {
   });
 }
 
+/** Antecedência (dias) com que a renovação automática abre o novo ciclo. */
+export const EARLY_RENEWAL_LEAD_DAYS = 7;
+
+/**
+ * Renovação adiantada: o novo ciclo precisa existir antes do vencimento da sua
+ * 1ª parcela (o mês seguinte à última parcela antiga), senão a cobrança só
+ * nasceria depois do contrato vencer, já atrasada. Vale a janela
+ * [hoje, hoje + leadDays]: se o dia de vencimento já passou, a renovação
+ * segue o caminho normal (contrato vencido), sem cobrança retroativa.
+ */
+export function isEarlyRenewalWindow(params: {
+  lastDueDate: Date | null;
+  dueDay: number;
+  today: CivilDate;
+  leadDays?: number;
+}): boolean {
+  const { lastDueDate, dueDay, today, leadDays = EARLY_RENEWAL_LEAD_DAYS } = params;
+  if (!lastDueDate) return false;
+  const m = monthIndex(dueCivilDate(lastDueDate)) + 1;
+  const next: CivilDate = { year: Math.floor(m / 12), month: m % 12, day: dueDay };
+  const days = civilDaysBetween(today, next);
+  return days >= 0 && days <= leadDays;
+}
+
 export const DELINQUENCY_REMINDER_INTERVAL_DAYS = 3;
 export const DELINQUENCY_BLOCKED_REMINDER_INTERVAL_DAYS = 7;

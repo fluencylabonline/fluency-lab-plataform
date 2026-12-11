@@ -545,12 +545,13 @@ export const billingService = {
    * Abre o novo ciclo de cobrança na renovação de contrato. Diferente de
    * createSubscription (onboarding), não usa a data de início das aulas nem
    * pro-rata: todas as parcelas têm o valor cheio do plano e continuam de onde
-   * a assinatura anterior parou (ver renewalDueDates).
+   * a assinatura anterior parou (ver renewalDueDates). `startAt` é o início do
+   * ciclo (o vencimento do contrato antigo, na renovação adiantada).
    *
    * Quem chama garante que a assinatura antiga está quitada — ao virar
    * "finished", parcelas em aberto saem do fluxo de inadimplência.
    */
-  async renewSubscription(oldSubscriptionId: string, now: Date = new Date()) {
+  async renewSubscription(oldSubscriptionId: string, now: Date = new Date(), startAt: Date = now) {
     const oldSub = await billingRepository.findSubscriptionById(oldSubscriptionId);
     if (!oldSub?.plan) throw new Error("Assinatura não encontrada para renovação.");
     const plan = oldSub.plan;
@@ -577,8 +578,8 @@ export const billingService = {
         planId: oldSub.planId,
         dueDay: oldSub.dueDay,
         status: "active",
-        startDate: now,
-        endDate: addMonths(now, plan.durationMonths),
+        startDate: startAt,
+        endDate: addMonths(startAt, plan.durationMonths),
       }).returning();
 
       const created = await tx.insert(installmentsTable).values(

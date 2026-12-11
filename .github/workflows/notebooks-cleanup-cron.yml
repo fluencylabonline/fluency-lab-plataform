@@ -28,7 +28,7 @@ jobs:
           BASE_URL="${APP_URL%/}"
           echo "Triggering Cron at: $BASE_URL/api/cron/notebook-assets"
 
-          RESPONSE=$(curl -sL -w "\nHTTP_STATUS:%{http_code}" -X POST "$BASE_URL/api/cron/notebook-assets" \
+          RESPONSE=$(curl -sL --location-trusted -w "\nHTTP_STATUS:%{http_code}" -X POST "$BASE_URL/api/cron/notebook-assets" \
             -H "Authorization: Bearer $CRON_SECRET" \
             -H "Content-Type: application/json")
 
@@ -59,7 +59,7 @@ jobs:
           BASE_URL="${APP_URL%/}"
           echo "Triggering Cron at: $BASE_URL/api/cron/cleanup-notebooks"
 
-          RESPONSE=$(curl -sL -w "\nHTTP_STATUS:%{http_code}" -X POST "$BASE_URL/api/cron/cleanup-notebooks" \
+          RESPONSE=$(curl -sL --location-trusted -w "\nHTTP_STATUS:%{http_code}" -X POST "$BASE_URL/api/cron/cleanup-notebooks" \
             -H "Authorization: Bearer $CRON_SECRET" \
             -H "Content-Type: application/json")
 

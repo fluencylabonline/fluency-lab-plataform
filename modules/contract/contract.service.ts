@@ -8,10 +8,16 @@ import { injectTemplateData } from "./contract.service.utils";
 import { communicationService } from "../communication/communication.service";
 import { env } from "@/env/client";
 import { billingService } from "../billing/billing.service";
-import { addMonths } from "date-fns";
+import { brtCivilDate, isEarlyRenewalWindow } from "../billing/billing.dates";
+import { addDays, addMonths } from "date-fns";
 import { ContractSignatureMetadata, SchoolSettings, ContractInstance } from "./contract.schema";
 import type { ContractSchoolInfo } from "./contract.types";
 import { schedulingService } from "../scheduling/scheduling.service";
+
+// Contratos que vencem em até este prazo entram na checagem de renovação
+// adiantada: a 1ª parcela do próximo ciclo cai no mês seguinte à última parcela
+// (no máximo ~1 mês antes do vencimento) e a janela de renovação é de 7 dias.
+const EARLY_RENEWAL_SCAN_DAYS = 45;
 
 interface GuardianData {
   name: string;
@@ -245,7 +251,13 @@ export const contractService = {
     const bucket = adminStorage.bucket(env.NEXT_PUBLIC_FIREBASE_STORAGE_BUCKET);
 
     // 6.5 Calcular expiração baseada na duração obtida
-    const expiresAt = addMonths(new Date(), durationMonths);
+    // Renovação adiantada: o ciclo novo começa no vencimento do contrato antigo.
+    const signNow = new Date();
+    const termStart =
+      instance.parentInstanceId && subscription?.startDate && subscription.startDate > signNow
+        ? subscription.startDate
+        : signNow;
+    const expiresAt = addMonths(termStart, durationMonths);
 
     // 7. Persistência Final: Transação de atualização
     await contractRepository.updateInstance(instanceId, {
@@ -408,6 +420,10 @@ export const contractService = {
 
     const durationMonths = oldSubscription.plan?.durationMonths ?? oldInstance.durationMonths ?? 6;
     const now = new Date();
+    // O novo ciclo começa no vencimento do contrato antigo, para a data de
+    // renovação não andar. Contrato já vencido (renovação atrasada) começa hoje.
+    const termStart =
+      oldInstance.expiresAt && oldInstance.expiresAt > now ? oldInstance.expiresAt : now;
     const newInstanceId = crypto.randomUUID();
 
     // 1. Na automática, gera o documento assinado com o template novo antes de
@@ -430,7 +446,7 @@ export const contractService = {
     }
 
     // 2. Encerra a assinatura antiga e abre o novo ciclo de cobrança
-    const newSubscription = await billingService.renewSubscription(oldSubscription.id, now);
+    const newSubscription = await billingService.renewSubscription(oldSubscription.id, now, termStart);
 
     // 3. Marca o contrato antigo como expirado (está sendo substituído)
     await contractRepository.updateInstance(oldInstance.id, { status: "expired" });
@@ -447,7 +463,7 @@ export const contractService = {
       signedAt: signed ? now : null,
       // Sem expiresAt o cron nunca mais pegaria este contrato. A manual recebe
       // o prazo ao ser assinada (signContract).
-      expiresAt: signed ? addMonths(now, durationMonths) : null,
+      expiresAt: signed ? addMonths(termStart, durationMonths) : null,
       signedContent: signed?.finalContent ?? null,
       integrityHash: signed?.integrityHash ?? null,
       pdfUrl: signed?.pdfPath ?? null,
@@ -481,7 +497,37 @@ export const contractService = {
     const now = new Date();
     const expiredInstances = await contractRepository.findExpiredSignedInstances(now);
 
-    const result = { renewed: 0, markedExpired: 0, deferred: 0, failed: 0 };
+    const result = { renewed: 0, renewedAhead: 0, markedExpired: 0, deferred: 0, failed: 0 };
+
+    // Renovação adiantada: o contrato ainda vale, mas a 1ª parcela do próximo
+    // ciclo vence em breve. Abrir o ciclo agora faz a cobrança sair no vencimento
+    // certo, em vez de nascer atrasada depois que o contrato vencer.
+    const upcoming = await contractRepository.findAutoRenewInstancesExpiringBetween(
+      now,
+      addDays(now, EARLY_RENEWAL_SCAN_DAYS)
+    );
+    for (const instance of upcoming) {
+      try {
+        const activeSub = await billingService.getActiveSubscription(instance.userId);
+        if (!activeSub) continue;
+        const installments = await billingService.getInstallmentsBySubscriptionId(activeSub.id);
+        const open = installments.some((i) => i.status === "pending" || i.status === "overdue");
+        if (open) continue;
+        const lastDueDate = installments
+          .filter((i) => i.status !== "cancelled")
+          .reduce<Date | null>((latest, i) => (!latest || i.dueDate > latest ? i.dueDate : latest), null);
+        if (!isEarlyRenewalWindow({ lastDueDate, dueDay: activeSub.dueDay, today: brtCivilDate(now) })) continue;
+
+        await this.renewContract(instance.id, true);
+        result.renewed++;
+        result.renewedAhead++;
+      } catch (error) {
+        // Sem marcar como expirado: o contrato ainda vale e o caminho normal
+        // (após o vencimento) tenta de novo.
+        console.error(`[ContractService.processContractRenewals] Falha na renovação adiantada do contrato ${instance.id}:`, error);
+        result.failed++;
+      }
+    }
 
     for (const instance of expiredInstances) {
       try {
