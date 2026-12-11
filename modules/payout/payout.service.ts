@@ -89,6 +89,7 @@ export const payoutService = {
     const payout = await payoutRepository.updatePayout(reserved.id, {
       status: "completed",
       abacatePayoutId: abacateResponse.id,
+      paidAt: new Date(),
     });
 
     // Record gateway transfer fee in the finance ledger as an expense
@@ -143,12 +144,155 @@ export const payoutService = {
     return payout;
   },
 
+  /**
+   * Registra como pago um repasse feito FORA da plataforma (ex.: PIX de outra conta).
+   * Não envia PIX nem lança taxa do gateway. Vincula as aulas pendentes do mês com a mesma
+   * trava do fluxo automático, então o "Processar Pagamento" deixa de enxergá-las.
+   */
+  async markPaidManually(input: {
+    teacherId: string;
+    month: number;
+    year: number;
+    paidAt: Date;
+    amount?: number;
+    note?: string;
+    notifyTeacher: boolean;
+    actor: { id: string; name: string };
+  }) {
+    const { teacherId, month, year, paidAt, actor } = input;
+    if (paidAt.getTime() > Date.now() + 5 * 60 * 1000) {
+      throw new Error("A data do pagamento não pode estar no futuro.");
+    }
+    const monthStart = new Date(year, month, 1);
+    if (monthStart.getTime() > Date.now()) {
+      throw new Error("Não dá para registrar pagamento de um mês que ainda não começou.");
+    }
+
+    const teacher = await userService.getUserById(teacherId);
+    if (!teacher) {
+      throw new Error("Professor não encontrado.");
+    }
+
+    const start = monthStart;
+    const end = new Date(year, month + 1, 0, 23, 59, 59);
+    const note = input.note?.trim() || null;
+
+    const { payout, classes } = await payoutRepository.reservePayout(
+      teacherId, month, year, start, end,
+      (unpaid) => {
+        if (unpaid.length === 0) {
+          throw new Error("Não há aulas pendentes de pagamento para este período.");
+        }
+        const expectedAmount = unpaid.reduce((sum, cls) => sum + (cls.teacherHourlyRate ?? teacher.teacherHourlyRate), 0);
+        const amount = input.amount ?? expectedAmount;
+        if (!Number.isInteger(amount) || amount <= 0) {
+          throw new Error("Informe um valor pago maior que zero.");
+        }
+        const classIds = unpaid.map((c) => c.id).sort();
+        const hash = createHash("sha256").update(classIds.join(",")).digest("hex").slice(0, 16);
+        return {
+          teacherId,
+          amount,
+          month,
+          year,
+          method: "manual" as const,
+          paidAt,
+          markedById: actor.id,
+          markedByName: actor.name,
+          manualNote: note,
+          pixKey: teacher.pixKey ?? null,
+          pixKeyType: teacher.pixType ?? null,
+          externalId: `manual-${teacherId}-${year}-${month + 1}-${hash}`,
+          description: `Pagamento FluencyLab (registrado manualmente) - ${month + 1}/${year}`,
+          metadata: {
+            classIds,
+            teacherName: teacher.name,
+            emailSent: false,
+            ...(amount !== expectedAmount ? { expectedAmount } : {}),
+          },
+        };
+      },
+      { initialStatus: "completed" }
+    );
+
+    await payoutRepository.insertAuditLog({
+      payoutId: payout.id,
+      teacherId,
+      actorId: actor.id,
+      actorName: actor.name,
+      action: "manual_mark",
+      amount: payout.amount,
+      classIds: classes.map((c) => c.id),
+      reason: note,
+    });
+
+    if (input.notifyTeacher) {
+      try {
+        await resend.emails.send({
+          from: "FluencyLab <financeiro@fluencylab.me>",
+          to: teacher.email,
+          subject: `Seu pagamento de ${month + 1}/${year} foi registrado`,
+          react: TeacherPayoutEmail({
+            teacherName: teacher.name,
+            month: month + 1,
+            year,
+            amount: payout.amount,
+            classes: classes.map(c => ({
+              date: c.startAt,
+              studentName: c.student?.name || "N/A",
+              rate: c.teacherHourlyRate ?? teacher.teacherHourlyRate,
+              status: c.status
+            }))
+          }),
+        });
+        await payoutRepository.updatePayout(payout.id, {
+          metadata: { ...payout.metadata!, emailSent: true }
+        });
+      } catch (emailError) {
+        console.error("[payoutService] Failed to send manual payout email:", emailError);
+      }
+    }
+
+    return payout;
+  },
+
+  /** Desfaz uma marcação manual: solta as aulas e apaga o repasse. Recusa repasse do AbacatePay. */
+  async undoManualPayout(input: { payoutId: string; reason: string; actor: { id: string; name: string } }) {
+    const existing = await payoutRepository.findById(input.payoutId);
+    if (!existing) throw new Error("Pagamento não encontrado.");
+    if (existing.method !== "manual") {
+      throw new Error("Só dá para desfazer pagamentos registrados manualmente.");
+    }
+
+    const result = await payoutRepository.deleteManualPayout(input.payoutId);
+    if (!result) throw new Error("Pagamento não encontrado.");
+
+    await payoutRepository.insertAuditLog({
+      payoutId: result.payout.id,
+      teacherId: result.payout.teacherId,
+      actorId: input.actor.id,
+      actorName: input.actor.name,
+      action: "manual_undo",
+      amount: result.payout.amount,
+      classIds: result.classIds,
+      reason: input.reason.trim(),
+    });
+
+    return { teacherId: result.payout.teacherId, releasedClasses: result.classIds.length };
+  },
+
   async getTotalPayouts(start: Date, end: Date) {
     return payoutRepository.sumPayouts({ status: "completed", start, end });
   },
 
-  async getTeacherPayoutHistory(teacherId: string) {
-    return payoutRepository.findPayoutsByTeacher(teacherId);
+  /**
+   * Histórico de repasses. Quem marcou e a observação de um repasse manual são internos:
+   * só voltam com `includeInternal` (admin/manager). O professor recebe esses campos nulos.
+   */
+  async getTeacherPayoutHistory(teacherId: string, options: { includeInternal?: boolean } = {}) {
+    const history = await payoutRepository.findPayoutsByTeacher(teacherId);
+    if (options.includeInternal) return history;
+    return history.map((p) => ({ ...p, markedById: null, markedByName: null, manualNote: null }));
   },
 
   async getEarningsProjections(teacherId: string, month?: number, year?: number) {

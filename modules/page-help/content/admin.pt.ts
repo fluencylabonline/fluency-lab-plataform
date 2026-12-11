@@ -231,6 +231,10 @@ export const ADMIN_HELP_PT: RoleHelpContent<AdminHelpRoute> = {
         body: "Mudou o valor de uma parcela que já tinha cobrança gerada? Gere o código de novo — o PIX antigo continua com o valor velho. E só confirme pagamento na mão para dinheiro recebido fora da plataforma: PIX pago no código gerado aqui é confirmado sozinho pelo webhook, e confirmar por cima gera dupla baixa.",
       },
       {
+        heading: "Professor pago por fora da plataforma",
+        body: "No Extrato de Ganhos de um mês já fechado, Marcar como pago manualmente registra um pagamento que você fez por outra conta. Nenhum PIX sai: as aulas pendentes do mês ficam pagas, o Processar Pagamento deixa de mostrá-las e o valor entra como despesa na data informada. Exige senha. Errou? Abra o repasse no histórico e use Desfazer marcação manual; as aulas voltam a ficar pendentes e tudo fica na auditoria.",
+      },
+      {
         heading: "Encerrar matrícula",
         body: "Desativar um aluno cancela as aulas futuras de verdade, encerra assinatura e contrato e, fora do último mês de contrato, gera a taxa de cancelamento de 50% de uma mensalidade. Exige sua senha. Não existe botão de desfazer.",
       },

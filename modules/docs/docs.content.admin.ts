@@ -520,7 +520,7 @@ export const ADMIN_DOCS: DocSection[] = [
             type: "note",
             variant: "success",
             title: "Pagamento de professor entra sozinho",
-            text: "Repasses processados no módulo de professores viram despesa automaticamente aqui. Não cadastre de novo como transação manual — vira despesa em dobro e distorce o imposto.",
+            text: "Repasses processados no módulo de professores viram despesa automaticamente aqui, inclusive os marcados como pagos manualmente (pagos por outra conta). Não cadastre de novo como transação manual — vira despesa em dobro e distorce o imposto.",
           },
           {
             type: "p",

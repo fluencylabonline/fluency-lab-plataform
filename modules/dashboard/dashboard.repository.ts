@@ -123,20 +123,21 @@ export const dashboardRepository = {
       )
       .groupBy(sql`date_trunc('month', ${transactionsTable.date})`, transactionsTable.type);
 
-    // 3. Fetch completed teacher payouts (expenses)
+    // 3. Fetch completed teacher payouts (expenses), pela data em que o dinheiro saiu
+    const payoutPaidDate = sql`coalesce(${payoutsTable.paidAt}, ${payoutsTable.createdAt})`;
     const payoutsResult = await db
       .select({
-        month: sql<string>`to_char(date_trunc('month', ${payoutsTable.createdAt}), 'YYYY-MM')`,
+        month: sql<string>`to_char(date_trunc('month', ${payoutPaidDate}), 'YYYY-MM')`,
         amount: sum(payoutsTable.amount),
       })
       .from(payoutsTable)
       .where(
         and(
           eq(payoutsTable.status, "completed"),
-          gte(payoutsTable.createdAt, startDate)
+          gte(payoutPaidDate, startDate.toISOString())
         )
       )
-      .groupBy(sql`date_trunc('month', ${payoutsTable.createdAt})`);
+      .groupBy(sql`date_trunc('month', ${payoutPaidDate})`);
 
     // 4. Initialize months map for the last limitMonths to guarantee no month is missing
     const monthsMap = new Map<string, { income: number; expense: number }>();

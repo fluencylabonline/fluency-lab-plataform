@@ -1,8 +1,11 @@
 import "server-only";
 import { db } from "@/lib/db";
-import { payoutsTable } from "./payout.schema";
+import { payoutsTable, payoutAuditLogs } from "./payout.schema";
 import { slotInstances } from "@/modules/scheduling/scheduling.schema";
 import { eq, and, isNull, between, inArray, sum, desc, sql, ne } from "drizzle-orm";
+
+// Data em que o dinheiro saiu; repasses antigos sem paid_at usam a criação.
+const payoutPaidDate = sql`coalesce(${payoutsTable.paidAt}, ${payoutsTable.createdAt})`;
 
 type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
 type Executor = typeof db | Tx;
@@ -41,6 +44,12 @@ export const payoutRepository = {
     return payout;
   },
 
+  async findById(id: string) {
+    return db.query.payoutsTable.findFirst({
+      where: eq(payoutsTable.id, id),
+    });
+  },
+
   async findByExternalId(externalId: string) {
     return db.query.payoutsTable.findFirst({
       where: eq(payoutsTable.externalId, externalId),
@@ -56,6 +65,10 @@ export const payoutRepository = {
    * lock consultivo por professor/mês serializa cliques/abas/admins simultâneos, o payout
    * nasce "pending" e as aulas só são vinculadas se ainda estiverem livres. Se outra execução
    * já pegou alguma aula, a transação inteira é desfeita.
+   *
+   * O repasse manual (pago fora da plataforma) usa esta mesma função com
+   * `initialStatus: "completed"`: mesma trava e mesma consulta de aulas livres, então
+   * manual e automático nunca pagam a mesma aula.
    */
   async reservePayout(
     teacherId: string,
@@ -63,8 +76,10 @@ export const payoutRepository = {
     year: number,
     start: Date,
     end: Date,
-    build: (classes: UnpaidClass[]) => Omit<typeof payoutsTable.$inferInsert, "status">
+    build: (classes: UnpaidClass[]) => Omit<typeof payoutsTable.$inferInsert, "status">,
+    options: { initialStatus?: "pending" | "completed" } = {}
   ) {
+    const initialStatus = options.initialStatus ?? "pending";
     return db.transaction(async (tx) => {
       await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`payout:${teacherId}:${year}:${month}`}))`);
 
@@ -87,11 +102,11 @@ export const payoutRepository = {
         }
         // Repasse recusado antes pelo provedor: reaproveita o mesmo registro/externalId.
         [payout] = await tx.update(payoutsTable)
-          .set({ ...data, status: "pending", abacatePayoutId: null })
+          .set({ ...data, status: initialStatus, abacatePayoutId: null })
           .where(eq(payoutsTable.id, existing.id))
           .returning();
       } else {
-        [payout] = await tx.insert(payoutsTable).values({ ...data, status: "pending" }).returning();
+        [payout] = await tx.insert(payoutsTable).values({ ...data, status: initialStatus }).returning();
       }
 
       const linked = await tx.update(slotInstances)
@@ -105,6 +120,31 @@ export const payoutRepository = {
 
       return { payout, classes };
     });
+  },
+
+  /**
+   * Desfaz um repasse manual: solta as aulas e apaga o registro, numa transação.
+   * Só apaga se o repasse for manual; devolve null quando não encontrou.
+   */
+  async deleteManualPayout(payoutId: string) {
+    return db.transaction(async (tx) => {
+      const [payout] = await tx.select().from(payoutsTable)
+        .where(and(eq(payoutsTable.id, payoutId), eq(payoutsTable.method, "manual")))
+        .for("update");
+      if (!payout) return null;
+
+      const released = await tx.update(slotInstances)
+        .set({ payoutId: null })
+        .where(eq(slotInstances.payoutId, payoutId))
+        .returning({ id: slotInstances.id });
+
+      await tx.delete(payoutsTable).where(eq(payoutsTable.id, payoutId));
+      return { payout, classIds: released.map((r) => r.id) };
+    });
+  },
+
+  async insertAuditLog(data: typeof payoutAuditLogs.$inferInsert) {
+    await db.insert(payoutAuditLogs).values(data);
   },
 
   async releasePayoutClasses(payoutId: string) {
@@ -144,7 +184,8 @@ export const payoutRepository = {
       .from(payoutsTable)
       .where(and(
         eq(payoutsTable.status, filters.status),
-        between(payoutsTable.createdAt, filters.start, filters.end)
+        // Datas como ISO, igual o drizzle grava em coluna timestamp (a expressão não tem encoder de coluna).
+        between(payoutPaidDate, filters.start.toISOString(), filters.end.toISOString())
       ));
 
     return Number(result?.total || 0);
@@ -165,7 +206,7 @@ export const payoutRepository = {
           }
         }
       },
-      orderBy: [desc(payoutsTable.createdAt)],
+      orderBy: [desc(payoutPaidDate)],
     });
   }
 };

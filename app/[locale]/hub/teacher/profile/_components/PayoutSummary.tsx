@@ -37,9 +37,11 @@ interface Payout {
   year: number;
   status: "pending" | "completed" | "failed";
   createdAt: Date | string;
+  method?: "abacatepay" | "manual";
+  paidAt?: Date | string | null;
   description: string | null;
-  pixKey: string;
-  pixKeyType: string;
+  pixKey: string | null;
+  pixKeyType: string | null;
   externalId: string;
   receiptUrl?: string | null;
   invoiceUrl?: string | null;
@@ -169,7 +171,8 @@ function PayoutRow({ payout, teacherId, formatValue, months, t }: { payout: Payo
             <div>
               <p className="font-bold text-sm text-foreground">{formatValue(payout.amount)}</p>
               <p className="text-[10px] font-bold text-muted-foreground uppercase tracking-widest mt-0.5">
-                {months[payout.month]} / {payout.year} • {format(new Date(payout.createdAt), "dd MMM yyyy")}
+                {months[payout.month]} / {payout.year} • {format(new Date(payout.paidAt ?? payout.createdAt), "dd MMM yyyy")}
+                {payout.method === "manual" && ` • ${t("paidOutsidePlatform") || "pago por fora"}`}
               </p>
             </div>
           </div>

@@ -24,7 +24,8 @@ export const checkCurrentSudoRequirementAction = protectedAction
     }
   });
 
-export const processTeacherPayoutAction = permissionAction("class.update.any")
+// payment.manage = só admin (class.update.any também é do manager e não deve disparar PIX).
+export const processTeacherPayoutAction = permissionAction("payment.manage")
   .schema(z.object({
     teacherId: z.string(),
     month: monthSchema,
@@ -50,6 +51,72 @@ export const processTeacherPayoutAction = permissionAction("class.update.any")
       return { success: true, data: payout };
     } catch (error) {
       console.error("[processTeacherPayoutAction] Error:", error);
+      return { success: false, error: (error as Error).message };
+    }
+  });
+
+export const markPayoutPaidManuallyAction = permissionAction("payment.manage")
+  .schema(z.object({
+    teacherId: z.string(),
+    month: monthSchema,
+    year: yearSchema,
+    paidAt: z.coerce.date(),
+    amount: z.number().int().positive().optional(),
+    note: z.string().max(500).optional(),
+    notifyTeacher: z.boolean().default(false),
+    password: z.string().optional(),
+  }))
+  .metadata({ name: "markPayoutPaidManuallyAction" })
+  .action(async ({ parsedInput, ctx }) => {
+    try {
+      const isValid = await verifySudoMode(ctx.user.id, ctx.user.email!, parsedInput.password);
+      if (!isValid) {
+        throw new Error("Verificação de identidade falhou ou senha incorreta.");
+      }
+
+      const payout = await payoutService.markPaidManually({
+        teacherId: parsedInput.teacherId,
+        month: parsedInput.month,
+        year: parsedInput.year,
+        paidAt: parsedInput.paidAt,
+        amount: parsedInput.amount,
+        note: parsedInput.note,
+        notifyTeacher: parsedInput.notifyTeacher,
+        actor: { id: ctx.user.id, name: ctx.user.name || ctx.user.email || "Admin" },
+      });
+
+      refresh();
+      return { success: true, data: payout };
+    } catch (error) {
+      console.error("[markPayoutPaidManuallyAction] Error:", error);
+      return { success: false, error: (error as Error).message };
+    }
+  });
+
+export const undoManualPayoutAction = permissionAction("payment.manage")
+  .schema(z.object({
+    payoutId: z.string().uuid(),
+    reason: z.string().trim().min(3, "Informe o motivo.").max(500),
+    password: z.string().optional(),
+  }))
+  .metadata({ name: "undoManualPayoutAction" })
+  .action(async ({ parsedInput, ctx }) => {
+    try {
+      const isValid = await verifySudoMode(ctx.user.id, ctx.user.email!, parsedInput.password);
+      if (!isValid) {
+        throw new Error("Verificação de identidade falhou ou senha incorreta.");
+      }
+
+      const result = await payoutService.undoManualPayout({
+        payoutId: parsedInput.payoutId,
+        reason: parsedInput.reason,
+        actor: { id: ctx.user.id, name: ctx.user.name || ctx.user.email || "Admin" },
+      });
+
+      refresh();
+      return { success: true, data: result };
+    } catch (error) {
+      console.error("[undoManualPayoutAction] Error:", error);
       return { success: false, error: (error as Error).message };
     }
   });
@@ -147,7 +214,8 @@ export const getTeacherPayoutHistoryAction = protectedAction
         throw new Error("Acesso negado.");
       }
 
-      const history = await payoutService.getTeacherPayoutHistory(parsedInput.teacherId);
+      const isStaff = ctx.user.role === "admin" || ctx.user.role === "manager";
+      const history = await payoutService.getTeacherPayoutHistory(parsedInput.teacherId, { includeInternal: isStaff });
       return { success: true, data: history };
     } catch (error) {
       console.error("[getTeacherPayoutHistoryAction] Error:", error);
