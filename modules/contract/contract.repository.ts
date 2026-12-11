@@ -6,7 +6,7 @@ import {
   contractSignaturesMetadataTable,
   schoolSettingsTable 
 } from "./contract.schema";
-import { eq, and, desc, lt } from "drizzle-orm";
+import { eq, and, desc, lt, gte } from "drizzle-orm";
 
 /**
  * Repositório de Contratos (FluencyLab)
@@ -207,6 +207,25 @@ export const contractRepository = {
       where: and(
         eq(contractInstancesTable.status, "signed"),
         lt(contractInstancesTable.expiresAt, now)
+      ),
+      with: {
+        template: true,
+        user: true,
+      },
+    });
+  },
+
+  /**
+   * Contratos assinados com renovação automática que ainda não venceram, mas
+   * vencem até `before`: candidatos à renovação adiantada.
+   */
+  async findAutoRenewInstancesExpiringBetween(from: Date, before: Date) {
+    return db.query.contractInstancesTable.findMany({
+      where: and(
+        eq(contractInstancesTable.status, "signed"),
+        eq(contractInstancesTable.autoRenew, true),
+        gte(contractInstancesTable.expiresAt, from),
+        lt(contractInstancesTable.expiresAt, before)
       ),
       with: {
         template: true,

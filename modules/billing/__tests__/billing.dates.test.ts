@@ -10,6 +10,7 @@ import {
   isUnderPolicy,
   renewalDueDates,
   lastOverdueDueDate,
+  isEarlyRenewalWindow,
 } from "../billing.dates";
 
 const iso = (dates: Date[]) => dates.map((d) => d.toISOString().slice(0, 10));
@@ -133,5 +134,32 @@ describe("billing.dates - lastOverdueDueDate", () => {
     // 01:00Z de 11/11 = 22:00 de 10/11 em Brasilia
     const cutoff = lastOverdueDueDate(new Date("2026-11-11T01:00:00Z"));
     expect(cutoff.toISOString()).toBe("2026-11-09T23:59:59.999Z");
+  });
+});
+
+describe("billing.dates - isEarlyRenewalWindow", () => {
+  const last = new Date("2026-11-05T00:00:00Z"); // última parcela; a próxima vence 05/12
+  const base = { lastDueDate: last, dueDay: 5 };
+
+  it("abre a renovação 7 dias antes do vencimento da 1ª parcela nova", () => {
+    expect(isEarlyRenewalWindow({ ...base, today: { year: 2026, month: 10, day: 28 } })).toBe(true); // 7 dias
+    expect(isEarlyRenewalWindow({ ...base, today: { year: 2026, month: 11, day: 5 } })).toBe(true); // no dia
+  });
+
+  it("não renova antes da janela", () => {
+    expect(isEarlyRenewalWindow({ ...base, today: { year: 2026, month: 10, day: 27 } })).toBe(false); // 8 dias
+  });
+
+  it("se o dia de vencimento já passou, segue o caminho normal (sem cobrança retroativa)", () => {
+    expect(isEarlyRenewalWindow({ ...base, today: { year: 2026, month: 11, day: 6 } })).toBe(false);
+  });
+
+  it("atravessa a virada de ano", () => {
+    const dec = { lastDueDate: new Date("2026-12-10T00:00:00Z"), dueDay: 10 };
+    expect(isEarlyRenewalWindow({ ...dec, today: { year: 2027, month: 0, day: 5 } })).toBe(true);
+  });
+
+  it("sem parcela anterior não há o que renovar", () => {
+    expect(isEarlyRenewalWindow({ lastDueDate: null, dueDay: 5, today: { year: 2026, month: 10, day: 30 } })).toBe(false);
   });
 });
