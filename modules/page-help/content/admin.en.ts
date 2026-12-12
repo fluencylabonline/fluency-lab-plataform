@@ -230,6 +230,10 @@ export const ADMIN_HELP_EN: RoleHelpContent<AdminHelpRoute> = {
         body: "Changed the amount on an instalment that already had a charge generated? Generate the code again — the old PIX still carries the old amount. And only confirm payment by hand for money received outside the platform: a PIX paid on the code generated here is confirmed on its own by the webhook, and confirming on top of it creates a double entry.",
       },
       {
+        heading: "Teacher paid outside the platform",
+        body: "In the Earnings Statement of a closed month, Mark as paid manually records a payment you made from another account. No PIX is sent: the month's pending classes become paid, Process Payment stops showing them and the amount is booked as an expense on the date you enter. It requires your password. Made a mistake? Open the payout in the history and use Undo manual marking; the classes go back to pending and everything stays in the audit log.",
+      },
+      {
         heading: "Ending an enrolment",
         body: "Deactivating a student genuinely cancels their future classes, ends the subscription and the contract and, outside the last month of the contract, generates a cancellation fee of 50% of one month. It requires your password. There is no undo button.",
       },

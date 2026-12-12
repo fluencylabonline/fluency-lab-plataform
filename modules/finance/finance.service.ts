@@ -435,7 +435,12 @@ export const financeService = {
         }
       }
       if (filters.start && filters.end) {
-        payoutWhere = and(payoutWhere, between(payoutsTable.createdAt, filters.start, filters.end))!;
+        // Pela data em que o dinheiro saiu (repasse manual pode ser registrado depois).
+        payoutWhere = and(payoutWhere, between(
+          sql`coalesce(${payoutsTable.paidAt}, ${payoutsTable.createdAt})`,
+          filters.start.toISOString(),
+          filters.end.toISOString(),
+        ))!;
       }
       promises.push(
         db.query.payoutsTable.findMany({
@@ -450,8 +455,10 @@ export const financeService = {
             type: "expense" as const,
             amount: p.amount,
             currency: "BRL",
-            date: p.createdAt,
-            description: `Repasse: ${teacherName} (${p.month + 1}/${p.year})`,
+            date: p.paidAt ?? p.createdAt,
+            description: p.method === "manual"
+              ? `Repasse manual: ${teacherName} (${p.month + 1}/${p.year})`
+              : `Repasse: ${teacherName} (${p.month + 1}/${p.year})`,
             category: "Repasse Professor",
             method: "pix",
             deductible: true,

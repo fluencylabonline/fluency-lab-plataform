@@ -28,6 +28,7 @@ import { Vault, VaultContent, VaultHeader, VaultTitle, VaultTrigger } from "@/co
 import { Label } from "@/components/ui/label";
 import { Input } from "@/components/ui/input";
 import { ProcessPayoutVault } from "@/modules/payout/_components/ProcessPayoutVault";
+import { ManualPayoutVault } from "@/modules/payout/_components/ManualPayoutVault";
 import { Badge } from "@/components/ui/badge";
 
 import { SlotInstanceWithDetails } from "@/modules/scheduling/scheduling.types";
@@ -39,8 +40,12 @@ interface PayoutHistoryItem {
   year: number;
   status: "pending" | "completed" | "failed";
   createdAt: Date | string;
-  pixKey: string;
-  pixKeyType: string;
+  method?: "abacatepay" | "manual";
+  paidAt?: Date | string | null;
+  markedByName?: string | null;
+  manualNote?: string | null;
+  pixKey: string | null;
+  pixKeyType: string | null;
   externalId: string;
   description?: string | null;
   receiptUrl?: string | null;
@@ -206,9 +211,16 @@ export function TeacherEarningsTab({
       )}
 
       {isAdmin && !isCurrentOrFutureMonth && (
-        <div className="mt-1 px-1">
+        <div className="mt-1 px-1 flex flex-col gap-2">
           <ProcessPayoutVault
             teacherId={user.id}
+            month={currentDate.getMonth()}
+            year={currentDate.getFullYear()}
+            onSuccess={handleRefresh}
+          />
+          <ManualPayoutVault
+            teacherId={user.id}
+            teacherHourlyRate={user.teacherHourlyRate}
             month={currentDate.getMonth()}
             year={currentDate.getFullYear()}
             onSuccess={handleRefresh}
@@ -258,9 +270,9 @@ export function TeacherEarningsTab({
                         <Badge variant="secondary" className="text-[8px] h-4 font-black uppercase tracking-widest bg-blue-500/10 text-blue-500 border-none">
                           PAGA
                         </Badge>
-                        {cls.payout?.createdAt && (
+                        {(cls.payout?.paidAt ?? cls.payout?.createdAt) && (
                           <span className="text-[11px] font-bold text-muted-foreground uppercase tracking-widest mt-0.5 whitespace-nowrap">
-                            pago em {format(new Date(cls.payout.createdAt), "dd/MM")}
+                            pago em {format(new Date((cls.payout.paidAt ?? cls.payout.createdAt)!), "dd/MM")}
                           </span>
                         )}
                       </div>
@@ -349,7 +361,8 @@ function PayoutHistoryRow({
                 {monthNames[payout.month]} {payout.year}
               </p>
               <p className="text-[10px] font-bold text-muted-foreground uppercase tracking-widest mt-1">
-                Pago em {format(new Date(payout.createdAt), "dd/MM/yyyy")}
+                Pago em {format(new Date(payout.paidAt ?? payout.createdAt), "dd/MM/yyyy")}
+                {payout.method === "manual" && " · por fora da plataforma"}
               </p>
             </div>
           </div>

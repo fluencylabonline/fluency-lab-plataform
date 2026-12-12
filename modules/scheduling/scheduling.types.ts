@@ -63,6 +63,7 @@ export type SlotInstanceWithDetails = SlotInstance & {
     year: number;
     status: "pending" | "completed" | "failed";
     createdAt: Date;
+    paidAt?: Date | null;
     receiptUrl?: string | null;
     invoiceUrl?: string | null;
   } | null;
